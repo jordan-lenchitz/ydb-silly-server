@@ -5,6 +5,7 @@ yarn-error.log
 
 # YottaDB / Data
 ydb-data/
+ydb-bench-data/
 *.dat
 *.mjl
 *.gld

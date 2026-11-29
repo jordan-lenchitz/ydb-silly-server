@@ -62,6 +62,8 @@ const mCallTable = `
 	DecodeEmoji: string[2048] DECODE^ZFORGE(string)
 	RigidRoute: string[8192] ROUTE^ZREQ(string)
 	RunMTests: string[4096] ALL^ZTEST()
+	BenchBatchRW: int BATCHRW^ZBENCH(int, int, int)
+	BenchBatchRWFast: int BATCHRWFAST^ZBENCH(int, int, int)
 `
 
 type VMState struct {
@@ -102,6 +104,7 @@ func tryInitYDB() error {
 	if err != nil {
 		return fmt.Errorf("yottadb import failed: %w", err)
 	}
+	registerWorker(conn, m)
 	return nil
 }
 

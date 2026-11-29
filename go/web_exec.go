@@ -45,12 +45,14 @@ func ParseHeaders(h string) map[string]string {
 // --- MUMPS Call-In & XEXE Utilities ---
 
 func CallM(fn string, args ...any) (any, error) {
-	dbMu.Lock()
-	defer dbMu.Unlock()
-	if m == nil {
+	dbMu.RLock()
+	defer dbMu.RUnlock()
+	if conn == nil || m == nil {
 		return nil, fmt.Errorf("engine not connected")
 	}
-	return m.CallErr(fn, args...)
+	w := acquireWorker()
+	defer releaseWorker(w)
+	return w.callErr(fn, args...)
 }
 
 func XExe(code string) (int, error) {

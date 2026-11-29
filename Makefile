@@ -1,4 +1,4 @@
-.PHONY: install-ydb test test-mumps bench run mumps-xexe mumps-zsrv docker-build docker-push docker-up docker-down
+.PHONY: install-ydb test test-mumps bench bench-gref bench-gref-durable bench-gref-max bench-gref-go bench-gref-compare run mumps-xexe mumps-zsrv docker-build docker-push docker-up docker-down
 
 PLATFORM ?= linux/$(shell uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
 
@@ -22,6 +22,23 @@ test:
 
 bench:
 	@$(YDB_ENV); cd go && go test -bench=. -benchmem ./...
+
+bench-gref:
+	@./scripts/bench-gref.sh --fresh --profile baseline --out bench-results/baseline.json
+
+bench-gref-durable:
+	@./scripts/bench-gref.sh --fresh --profile durable --modes mix_rw,mix_rw_1sub,mix_rw_1sub_seq,mix_80r20w,mix_80r20w_1sub,read_get,read_get_1sub,read_get_1sub_seq,read_order,read_order_1sub,write_set,write_set_1sub,write_incr --out bench-results/durable.json
+
+bench-gref-max:
+	@./scripts/bench-gref.sh --fresh --profile max --modes mix_rw,mix_rw_1sub,mix_rw_1sub_seq,mix_80r20w,mix_80r20w_1sub,read_get,read_get_1sub,read_get_1sub_seq,read_order,read_order_1sub,write_set,write_set_1sub,write_incr --out bench-results/max.json
+
+bench-gref-compare:
+	@python3 ./scripts/compare-gref.py bench-results/baseline.json bench-results/durable.json "Durable (8-Region BG + NOBI)"
+	@echo ""
+	@python3 ./scripts/compare-gref.py bench-results/baseline.json bench-results/max.json "Max-Velocity (8-Region MM + tmpfs + M)"
+
+bench-gref-go:
+	@$(YDB_ENV); cd go && go test -run='^$$' -bench='^BenchmarkGoGREF_' -benchtime=2s -benchmem ./...
 
 run:
 	@$(YDB_ENV); cd go && go run .

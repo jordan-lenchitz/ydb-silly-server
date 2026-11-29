@@ -84,13 +84,15 @@ func ListVMs() []string {
 			return strings.Split(s, ",")
 		}
 	}
-	dbMu.Lock()
-	defer dbMu.Unlock()
+	dbMu.RLock()
+	defer dbMu.RUnlock()
 	if conn == nil {
 		return nil
 	}
+	w := acquireWorker()
+	defer releaseWorker(w)
 	var ids []string
-	for _, id := range conn.Node("^YDBCLOUD", "VMS").Children() {
+	for _, id := range w.node("YDBCLOUD", "VMS").Children() {
 		ids = append(ids, id)
 	}
 	return ids
