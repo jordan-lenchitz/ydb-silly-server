@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Reproducible local MUMPS & Go GREF/s (Global References/sec) benchmark apparatus
+# Reproducible local MUMPS & Go GREFS/s (Global References/sec) benchmark apparatus
 # Verifies every single global reference via YottaDB's internal ZSHOW "G" counters.
 #
 # Usage:
-#   ./scripts/bench-gref.sh --fresh --profile baseline --out bench-results/baseline.json
-#   ./scripts/bench-gref.sh --fresh --profile durable  --out bench-results/durable.json
-#   ./scripts/bench-gref.sh --fresh --profile max      --out bench-results/max.json
-#   ./scripts/bench-gref.sh --fresh --regions 8 --access MM --block-size 32768 --journal off --statshare 0 --chset M --tmpfs
+#   ./scripts/bench-grefs.sh --fresh --profile baseline --out bench-results/baseline.json
+#   ./scripts/bench-grefs.sh --fresh --profile durable  --out bench-results/durable.json
+#   ./scripts/bench-grefs.sh --fresh --profile max      --out bench-results/max.json
+#   ./scripts/bench-grefs.sh --fresh --regions 8 --access MM --block-size 32768 --journal off --statshare 0 --chset M --tmpfs
 
 set -euo pipefail
 
@@ -164,7 +164,7 @@ export PKG_CONFIG_PATH="${YDB_DIST_DIR}:/usr/local/lib/pkgconfig:/usr/share/pkgc
 "$ydb_dist/mupip" rundown -region "*" >/dev/null 2>&1 || true
 
 # Configure GDE multi-region sharding & DB engine parameters when customized
-TMP_RUN_DIR="$(mktemp -d /tmp/ydb_gref_bench.XXXXXX)"
+TMP_RUN_DIR="$(mktemp -d /tmp/ydb_grefs_bench.XXXXXX)"
 trap 'rm -rf "$TMP_RUN_DIR"' EXIT
 
 MAX_W="$(python3 -c "print(max(int(x) for x in '${WORKERS_CSV}'.split(',') if x.strip()))")"
@@ -269,7 +269,7 @@ YDB_CHSET_LIVE="$("$ydb_dist/yottadb" -run %XCMD 'W $ZCHSET')"
 NCPU="$(nproc 2>/dev/null || echo 4)"
 
 echo "================================================================================"
-echo " ⚡ YOTTADB GREF/S BENCHMARK APPARATUS [profile=${PROFILE}]"
+echo " ⚡ YOTTADB GREFS/S BENCHMARK APPARATUS [profile=${PROFILE}]"
 echo "================================================================================"
 echo " YottaDB:  ${YDB_REL} (chset=${YDB_CHSET_LIVE})"
 echo " DB Dir:   ${BENCH_DIR} (tmpfs=${USE_TMPFS})"
@@ -303,7 +303,7 @@ else
     FHEAD="$("$ydb_dist/dse" dump -fileheader 2>&1 || true)"
 fi
 
-echo "[2/3] Running Native MUMPS GREF/s benchmarks (ZSHOW \"G\" verified)..."
+echo "[2/3] Running Native MUMPS GREFS/s benchmarks (ZSHOW \"G\" verified)..."
 RAW_MUMPS_FILE="${TMP_RUN_DIR}/mumps_results.tsv"
 : > "$RAW_MUMPS_FILE"
 
@@ -365,10 +365,10 @@ done
 GO_BENCH_OUT="${TMP_RUN_DIR}/go_bench.txt"
 : > "$GO_BENCH_OUT"
 if [ "$SKIP_GO" -eq 0 ]; then
-    echo "[3/3] Running Go Native Engine GREF/s benchmarks (benchtime=${GO_BENCHTIME})..."
+    echo "[3/3] Running Go Native Engine GREFS/s benchmarks (benchtime=${GO_BENCHTIME})..."
     (
         cd "${REPO_ROOT}/go"
-        go test -run='^$' -bench='^BenchmarkGoGREF_' -benchtime="${GO_BENCHTIME}" -benchmem ./... \
+        go test -run='^$' -bench='^BenchmarkGoGREFS_' -benchtime="${GO_BENCHTIME}" -benchmem ./... \
             | tee "$GO_BENCH_OUT" >/dev/null
     )
 else
@@ -467,7 +467,7 @@ for mode, wcount in order:
     dfl = sum(int(r["dfl"]) for r in rows)
     dfs = sum(int(r["dfs"]) for r in rows)
 
-    gref_s = grefs / wall_s
+    grefs_s = grefs / wall_s
     read_s = reads / wall_s
     write_s = writes / wall_s
     cft_pct = (100.0 * cft / cat) if cat > 0 else 0.0
@@ -480,7 +480,7 @@ for mode, wcount in order:
         "reads": reads,
         "writes": writes,
         "ops_loop": ops,
-        "gref_per_sec": round(gref_s, 1),
+        "grefs_per_sec": round(grefs_s, 1),
         "reads_per_sec": round(read_s, 1),
         "writes_per_sec": round(write_s, 1),
         "drd": drd,
@@ -500,16 +500,16 @@ go_rows = []
 if os.path.exists(go_bench_path):
     for line in open(go_bench_path):
         line = line.strip()
-        if not line.startswith("BenchmarkGoGREF_"):
+        if not line.startswith("BenchmarkGoGREFS_"):
             continue
         name = line.split()[0]
-        m_gref = re.search(r"([\d.]+)\s+GREF/s", line)
+        m_grefs = re.search(r"([\d.]+)\s+GREFS/s", line)
         m_ns = re.search(r"([\d.]+)\s+ns/op", line)
         m_b = re.search(r"(\d+)\s+B/op", line)
         m_alloc = re.search(r"(\d+)\s+allocs/op", line)
         go_rows.append({
             "name": name,
-            "gref_per_sec": round(float(m_gref.group(1)), 1) if m_gref else 0.0,
+            "grefs_per_sec": round(float(m_grefs.group(1)), 1) if m_grefs else 0.0,
             "ns_per_op": round(float(m_ns.group(1)), 1) if m_ns else 0.0,
             "bytes_per_op": int(m_b.group(1)) if m_b else 0,
             "allocs_per_op": int(m_alloc.group(1)) if m_alloc else 0,
@@ -530,12 +530,12 @@ print(f"- **YottaDB**: `{ydb_rel}` | chset=`{ydb_chset}` | access=`{fhead_meta['
 print(f"- **Journaling**: state=`{fhead_meta['journal_state']}` | before_image=`{fhead_meta['journal_before_image']}` | async_io=`{fhead_meta['async_io']}` | statshare=`{fhead_meta['shares_gvstats']}`")
 print()
 
-print("## Native MUMPS GREF/s (Kernel-Verified via `ZSHOW \"G\"`)")
-print("| Workload | Workers | Total GREF/s | Reads/s | Writes/s | Crit Contention (`CFT/CAT`) | Jnl Writes (`JFW`) | Disk W (`DWT`) | Flushes (`DFL`) |")
+print("## Native MUMPS GREFS/s (Kernel-Verified via `ZSHOW \"G\"`)")
+print("| Workload | Workers | Total GREFS/s | Reads/s | Writes/s | Crit Contention (`CFT/CAT`) | Jnl Writes (`JFW`) | Disk W (`DWT`) | Flushes (`DFL`) |")
 print("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
 for r in mumps_rows:
     print(
-        f"| `{r['mode']}` | {r['workers']} | **{fmt_rate(r['gref_per_sec'])}** ({r['gref_per_sec']:,.0f}) "
+        f"| `{r['mode']}` | {r['workers']} | **{fmt_rate(r['grefs_per_sec'])}** ({r['grefs_per_sec']:,.0f}) "
         f"| {fmt_rate(r['reads_per_sec'])} | {fmt_rate(r['writes_per_sec'])} "
         f"| {r['crit_fail_pct']:.2f}% ({r['cft']:,}/{r['cat']:,}) "
         f"| {r['jfw']:,} | {r['dwt']:,} | {r['dfl']:,} |"
@@ -543,23 +543,23 @@ for r in mumps_rows:
 
 if go_rows:
     print()
-    print("## Go Native Engine GREF/s (`lang.yottadb.com/go/yottadb/v2`)")
-    print("| Benchmark | Total GREF/s | ns/op | B/op | allocs/op |")
+    print("## Go Native Engine GREFS/s (`lang.yottadb.com/go/yottadb/v2`)")
+    print("| Benchmark | Total GREFS/s | ns/op | B/op | allocs/op |")
     print("| :--- | :---: | :---: | :---: | :---: |")
     for g in go_rows:
         print(
-            f"| `{g['name']}` | **{fmt_rate(g['gref_per_sec'])}** ({g['gref_per_sec']:,.0f}) "
+            f"| `{g['name']}` | **{fmt_rate(g['grefs_per_sec'])}** ({g['grefs_per_sec']:,.0f}) "
             f"| {g['ns_per_op']:,.1f} | {g['bytes_per_op']:,} | {g['allocs_per_op']:,} |"
         )
 
-best_mix = max((r for r in mumps_rows if r["mode"].startswith("mix_rw")), key=lambda x: x["gref_per_sec"], default=None)
-best_any = max(mumps_rows, key=lambda x: x["gref_per_sec"], default=None)
+best_mix = max((r for r in mumps_rows if r["mode"].startswith("mix_rw")), key=lambda x: x["grefs_per_sec"], default=None)
+best_any = max(mumps_rows, key=lambda x: x["grefs_per_sec"], default=None)
 print()
 print("## Headline Peak Numbers")
 if best_mix:
-    print(f"- **Peak 50/50 R+W Summed (`{best_mix['mode']}`)**: **{fmt_rate(best_mix['gref_per_sec'])} GREF/s** ({best_mix['gref_per_sec']:,.0f}/s @ {best_mix['workers']} workers)")
+    print(f"- **Peak 50/50 R+W Summed (`{best_mix['mode']}`)**: **{fmt_rate(best_mix['grefs_per_sec'])} GREFS/s** ({best_mix['grefs_per_sec']:,.0f}/s @ {best_mix['workers']} workers)")
 if best_any:
-    print(f"- **Peak Overall (`{best_any['mode']}`)**: **{fmt_rate(best_any['gref_per_sec'])} GREF/s** ({best_any['gref_per_sec']:,.0f}/s @ {best_any['workers']} workers)")
+    print(f"- **Peak Overall (`{best_any['mode']}`)**: **{fmt_rate(best_any['grefs_per_sec'])} GREFS/s** ({best_any['grefs_per_sec']:,.0f}/s @ {best_any['workers']} workers)")
 
 report = {
     "timestamp_utc": datetime.now(timezone.utc).isoformat(),

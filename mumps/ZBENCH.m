@@ -1,4 +1,4 @@
-ZBENCH ; ⚡ KERNEL-VERIFIED MUMPS GREF/S BENCHMARK ENGINE
+ZBENCH ; ⚡ KERNEL-VERIFIED MUMPS GREFS/S BENCHMARK ENGINE
  ; Measures Global References/sec (Reads + Writes summed) verified by ZSHOW "G"
  ; Includes baseline modes + Phase 4 micro-optimized kernels (naked refs, 1-sub sharded, unrolled, TP batch)
  ;
@@ -23,7 +23,7 @@ PAYLOAD(VLEN) ; Build deterministic payload string of VLEN bytes
  N P,L
  S L=+$G(VLEN) I L'>0 S L=32
  S P=""
- F  Q:$L(P)'<L  S P=P_"YDB-GREF-BENCHMARK-0123456789ABCDEF-"
+ F  Q:$L(P)'<L  S P=P_"YDB-GREFS-BENCHMARK-0123456789ABCDEF-"
  Q $E(P,1,L)
  ;
 SEED(WID,KEYS,VLEN) ; Pre-populate ^ZBENCH(WID,1..KEYS) and single-subscript ^ZB<WID>(1..KEYS)

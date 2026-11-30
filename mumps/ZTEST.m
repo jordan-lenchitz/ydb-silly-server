@@ -127,7 +127,7 @@ ALL() ; Run full native MUMPS test suite across all routines
  D ASSERT("ZREQ.Dogs",$$ROUTE^ZREQ("/api/dogs")[("MAXIMUM BORK"),1)
  D ASSERT("ZREQ.Cats",$$ROUTE^ZREQ("/api/cats")[("GARFIELD"),1)
  ;
- ; 10. ZBENCH (Kernel-Verified GREF/s Apparatus)
+ ; 10. ZBENCH (Kernel-Verified GREFS/s Apparatus)
  N BRES S BRES=$$SEED^ZBENCH(99,100,32)
  D ASSERT("ZBENCH.Seed",BRES["seed=1",1)
  D ASSERT("ZBENCH.BatchRW",$$BATCHRW^ZBENCH(50,99,100),100)

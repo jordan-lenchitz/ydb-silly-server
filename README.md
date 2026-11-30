@@ -59,3 +59,18 @@ a convergence of `go` and `MUMPS` for persistent `^globals` with rigid routing
 - `docker build -t ydb-silly-server . && docker run --rm -p 8080:8080 ydb-silly-server`
 - `docker compose up --build`
 - `make test` and `make test-mumps`
+
+## grefs/s benchmarking & maxxing
+- `^ZBENCH` measures kernel-verified `GREFS/s` (global references per second = reads + writes summed via `ZSHOW "G"`)
+- `make bench-grefs` runs the baseline (1 database region, `BG` (buffered global) access, before-image journaling, `UTF-8`)
+- `make bench-grefs-durable` runs the durable profile (8 sharded regions, `BG` access, no-before-image journaling)
+- `make bench-grefs-max` runs the max-velocity profile (8 sharded regions, `MM` (memory-mapped) access in `/dev/shm` tmpfs, journaling off, `M` charset)
+- `make bench-grefs-go` runs Go benchmarks (`yottadb/v2` + MUMPS call-ins) and `make bench-grefs-compare` diffs results against baseline
+- optimizations in `mumps/ZBENCH.m` & `go/db.go`: per-worker region sharding (`^ZB1..8`), naked global refs `^(K)`, unrolled loops, `sync.RWMutex`, and pooled `YDBSession` workers
+- peak results in `bench-results/max.json` (4-vCPU Xeon @ 2.20GHz, YottaDB r2.06):
+  - `9.57M GREFS/s` — sequential `$GET` reads (`read_get_1sub_seq`, 4 workers)
+  - `7.64M GREFS/s` — sequential `$ORDER` scan (`read_order_1sub`, 8 workers)
+  - `7.62M GREFS/s` — sequential 50/50 read+write (`mix_rw_1sub_seq`, 8 workers)
+  - `4.48M GREFS/s` — scattered 50/50 read+write (`mix_rw_1sub`, 4 workers, `0.00%` lock contention)
+  - `1.15M GREFS/s` — Go parallel call-in batch (`BenchmarkGoGREFS_CallIn_Batch1000_Parallel`)
+- `; eof`

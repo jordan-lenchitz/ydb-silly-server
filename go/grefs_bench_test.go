@@ -8,7 +8,7 @@ import (
 const (
 	benchKeySpace = 10000
 	benchStride   = 7919
-	benchPayload  = "YDB-GO-GREF-BENCHMARK-0123456789"
+	benchPayload  = "YDB-GO-GREFS-BENCHMARK-0123456789"
 )
 
 func seedGoBenchKeys(b *testing.B, wid int) {
@@ -28,7 +28,7 @@ func cleanupGoBench(wid int) {
 	KillGlobal("ZBENCHGO", wid)
 }
 
-func BenchmarkGoGREF_Get(b *testing.B) {
+func BenchmarkGoGREFS_Get(b *testing.B) {
 	if !IsDBConnected() {
 		b.Skip("YottaDB not connected")
 	}
@@ -47,11 +47,11 @@ func BenchmarkGoGREF_Get(b *testing.B) {
 	b.StopTimer()
 	secs := b.Elapsed().Seconds()
 	if secs > 0 {
-		b.ReportMetric(float64(b.N)/secs, "GREF/s")
+		b.ReportMetric(float64(b.N)/secs, "GREFS/s")
 	}
 }
 
-func BenchmarkGoGREF_Set(b *testing.B) {
+func BenchmarkGoGREFS_Set(b *testing.B) {
 	if !IsDBConnected() {
 		b.Skip("YottaDB not connected")
 	}
@@ -70,11 +70,11 @@ func BenchmarkGoGREF_Set(b *testing.B) {
 	b.StopTimer()
 	secs := b.Elapsed().Seconds()
 	if secs > 0 {
-		b.ReportMetric(float64(b.N)/secs, "GREF/s")
+		b.ReportMetric(float64(b.N)/secs, "GREFS/s")
 	}
 }
 
-func BenchmarkGoGREF_MixRW(b *testing.B) {
+func BenchmarkGoGREFS_MixRW(b *testing.B) {
 	if !IsDBConnected() {
 		b.Skip("YottaDB not connected")
 	}
@@ -94,11 +94,11 @@ func BenchmarkGoGREF_MixRW(b *testing.B) {
 	b.StopTimer()
 	secs := b.Elapsed().Seconds()
 	if secs > 0 {
-		b.ReportMetric(float64(b.N*2)/secs, "GREF/s")
+		b.ReportMetric(float64(b.N*2)/secs, "GREFS/s")
 	}
 }
 
-func BenchmarkGoGREF_MixRW_Parallel(b *testing.B) {
+func BenchmarkGoGREFS_MixRW_Parallel(b *testing.B) {
 	if !IsDBConnected() {
 		b.Skip("YottaDB not connected")
 	}
@@ -128,11 +128,11 @@ func BenchmarkGoGREF_MixRW_Parallel(b *testing.B) {
 	b.StopTimer()
 	secs := b.Elapsed().Seconds()
 	if secs > 0 {
-		b.ReportMetric(float64(b.N*2)/secs, "GREF/s")
+		b.ReportMetric(float64(b.N*2)/secs, "GREFS/s")
 	}
 }
 
-func BenchmarkGoGREF_Session_MixRW(b *testing.B) {
+func BenchmarkGoGREFS_Session_MixRW(b *testing.B) {
 	if !IsDBConnected() {
 		b.Skip("YottaDB not connected")
 	}
@@ -156,11 +156,11 @@ func BenchmarkGoGREF_Session_MixRW(b *testing.B) {
 	b.StopTimer()
 	secs := b.Elapsed().Seconds()
 	if secs > 0 {
-		b.ReportMetric(float64(b.N*2)/secs, "GREF/s")
+		b.ReportMetric(float64(b.N*2)/secs, "GREFS/s")
 	}
 }
 
-func BenchmarkGoGREF_Session_MixRW_Parallel(b *testing.B) {
+func BenchmarkGoGREFS_Session_MixRW_Parallel(b *testing.B) {
 	if !IsDBConnected() {
 		b.Skip("YottaDB not connected")
 	}
@@ -194,11 +194,11 @@ func BenchmarkGoGREF_Session_MixRW_Parallel(b *testing.B) {
 	b.StopTimer()
 	secs := b.Elapsed().Seconds()
 	if secs > 0 {
-		b.ReportMetric(float64(b.N*2)/secs, "GREF/s")
+		b.ReportMetric(float64(b.N*2)/secs, "GREFS/s")
 	}
 }
 
-func BenchmarkGoGREF_CallIn_Batch1000(b *testing.B) {
+func BenchmarkGoGREFS_CallIn_Batch1000(b *testing.B) {
 	if !IsDBConnected() {
 		b.Skip("YottaDB not connected")
 	}
@@ -223,14 +223,14 @@ func BenchmarkGoGREF_CallIn_Batch1000(b *testing.B) {
 	b.StopTimer()
 	secs := b.Elapsed().Seconds()
 	if secs > 0 {
-		b.ReportMetric(float64(totalGREFs)/secs, "GREF/s")
+		b.ReportMetric(float64(totalGREFs)/secs, "GREFS/s")
 	}
 	if totalGREFs != int64(b.N)*pairs*2 {
-		b.Fatalf("GREF verification mismatch: got %d, want %d", totalGREFs, int64(b.N)*pairs*2)
+		b.Fatalf("GREFS verification mismatch: got %d, want %d", totalGREFs, int64(b.N)*pairs*2)
 	}
 }
 
-func BenchmarkGoGREF_CallIn_Batch1000_Parallel(b *testing.B) {
+func BenchmarkGoGREFS_CallIn_Batch1000_Parallel(b *testing.B) {
 	if !IsDBConnected() {
 		b.Skip("YottaDB not connected")
 	}
@@ -267,6 +267,6 @@ func BenchmarkGoGREF_CallIn_Batch1000_Parallel(b *testing.B) {
 	b.StopTimer()
 	secs := b.Elapsed().Seconds()
 	if secs > 0 {
-		b.ReportMetric(float64(totalGREFs.Load())/secs, "GREF/s")
+		b.ReportMetric(float64(totalGREFs.Load())/secs, "GREFS/s")
 	}
 }
