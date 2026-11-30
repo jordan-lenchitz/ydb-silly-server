@@ -3,62 +3,133 @@ package main
 import (
 	"fmt"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"unsafe"
 
 	"github.com/outrigdev/goid"
 	"lang.yottadb.com/go/yottadb/v2"
 )
 
-// dbMu is an RWMutex so concurrent database operations execute without mutual
-// exclusion while preserving safe init and TestOfflineFallbackResilience toggling.
+const cachedIntLimit = 16384
+
+// dbMu protects DB lifecycle transitions, while dbConnected provides a lock-free
+// atomic fast-path guard for hot global operations.
 var (
-	dbMu       sync.RWMutex
-	importMu   sync.Mutex
-	workerMap  sync.Map // used when goid.Get() is fast (Go 1.23-1.25)
-	workerPool sync.Pool
-	fastGoID   = detectFastGoID()
+	dbMu         sync.RWMutex
+	dbConnected  atomic.Bool
+	importMu     sync.Mutex
+	workerMap    sync.Map // used when goid.Get() is assembly-accelerated (Go 1.23-1.25)
+	fastWorker   atomic.Pointer[ydbWorker]
+	workerChan   = make(chan *ydbWorker, 64)
+	fastGoID     = detectFastGoID()
+	cachedIntStr [cachedIntLimit]string
+	cachedIntAny [cachedIntLimit]any
 )
 
+func init() {
+	for i := 0; i < cachedIntLimit; i++ {
+		s := strconv.Itoa(i)
+		cachedIntStr[i] = s
+		cachedIntAny[i] = s
+	}
+}
+
+// IntSub returns a pre-boxed string subscript for integers in [0, cachedIntLimit),
+// avoiding both strconv.Itoa and interface-boxing heap allocations.
+func IntSub(k int) any {
+	if k >= 0 && k < cachedIntLimit {
+		return cachedIntAny[k]
+	}
+	return strconv.Itoa(k)
+}
+
+func subToStr(v any) string {
+	switch x := v.(type) {
+	case int:
+		if x >= 0 && x < cachedIntLimit {
+			return cachedIntStr[x]
+		}
+		return strconv.Itoa(x)
+	case string:
+		return x
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
+func subToAny(v any) any {
+	switch x := v.(type) {
+	case int:
+		if x >= 0 && x < cachedIntLimit {
+			return cachedIntAny[x]
+		}
+		return strconv.Itoa(x)
+	case string:
+		return x
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
+// detectFastGoID matches yottadb/v2's internal hasFastGoID check: goid v0.3.0
+// uses a 1ns assembly getg() on Go 1.23-1.25 amd64/arm64, and falls back to
+// runtime.Stack() on Go 1.26+. When false, yottadb/v2 disables per-goroutine
+// Conn affinity checks, allowing persistent lock-free worker pooling via
+// fastWorker + workerChan without GC eviction.
 func detectFastGoID() bool {
 	v := runtime.Version()
 	okVer := strings.HasPrefix(v, "go1.23.") || strings.HasPrefix(v, "go1.24.") || strings.HasPrefix(v, "go1.25.")
 	return okVer && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64")
 }
 
+type childKey struct {
+	gbl string
+	sub string
+}
+
 type ydbWorker struct {
-	conn    *yottadb.Conn
-	m       *yottadb.MFunctions
-	roots   map[string]*yottadb.Node
-	wrapped map[string]func(args ...any) (any, error)
+	conn       *yottadb.Conn
+	m          *yottadb.MFunctions
+	roots      map[string]*yottadb.Node
+	children   map[childKey]*yottadb.Node
+	sub1       []any
+	lastValStr string
+	lastValAny any
+	wrapped    map[string]func(args ...any) (any, error)
+}
+
+func newWorkerStruct(c *yottadb.Conn, mf *yottadb.MFunctions) *ydbWorker {
+	return &ydbWorker{
+		conn:     c,
+		m:        mf,
+		roots:    make(map[string]*yottadb.Node, 8),
+		children: make(map[childKey]*yottadb.Node, 16),
+		sub1:     make([]any, 1),
+		wrapped:  make(map[string]func(args ...any) (any, error), 8),
+	}
 }
 
 func newFreshWorker() *ydbWorker {
 	// Spawn a short-lived goroutine so yottadb.NewConn() always receives a unique
-	// goroutine ID and never trips MultipleConns when populating workerPool.
+	// goroutine ID and never trips MultipleConns when populating the worker pool.
 	ch := make(chan *yottadb.Conn, 1)
 	go func() {
 		ch <- yottadb.NewConn()
 	}()
 	c := <-ch
-	return &ydbWorker{
-		conn:    c,
-		roots:   make(map[string]*yottadb.Node, 8),
-		wrapped: make(map[string]func(args ...any) (any, error), 8),
-	}
+	return newWorkerStruct(c, nil)
 }
 
 func registerWorker(c *yottadb.Conn, mf *yottadb.MFunctions) *ydbWorker {
-	w := &ydbWorker{
-		conn:    c,
-		m:       mf,
-		roots:   make(map[string]*yottadb.Node, 8),
-		wrapped: make(map[string]func(args ...any) (any, error), 8),
-	}
+	dbConnected.Store(c != nil)
+	w := newWorkerStruct(c, mf)
 	if fastGoID {
 		workerMap.Store(goid.Get(), w)
 	} else {
-		workerPool.Put(w)
+		releaseWorker(w)
 	}
 	return w
 }
@@ -70,23 +141,30 @@ func acquireWorker() *ydbWorker {
 			return v.(*ydbWorker)
 		}
 		c := yottadb.NewConn()
-		w := &ydbWorker{
-			conn:    c,
-			roots:   make(map[string]*yottadb.Node, 8),
-			wrapped: make(map[string]func(args ...any) (any, error), 8),
-		}
+		w := newWorkerStruct(c, nil)
 		workerMap.Store(gid, w)
 		return w
 	}
-	if v := workerPool.Get(); v != nil {
-		return v.(*ydbWorker)
+	if w := fastWorker.Swap(nil); w != nil {
+		return w
 	}
-	return newFreshWorker()
+	select {
+	case w := <-workerChan:
+		return w
+	default:
+		return newFreshWorker()
+	}
 }
 
 func releaseWorker(w *ydbWorker) {
 	if !fastGoID && w != nil {
-		workerPool.Put(w)
+		if fastWorker.CompareAndSwap(nil, w) {
+			return
+		}
+		select {
+		case workerChan <- w:
+		default:
+		}
 	}
 }
 
@@ -136,12 +214,55 @@ func (w *ydbWorker) root(gbl string) *yottadb.Node {
 	return n
 }
 
-func (w *ydbWorker) node(gbl string, subs ...any) *yottadb.Node {
-	r := w.root(gbl)
-	if len(subs) == 0 {
-		return r
+func (w *ydbWorker) child1(gbl string, sub0 any) *yottadb.Node {
+	s0 := subToStr(sub0)
+	ck := childKey{gbl: gbl, sub: s0}
+	if n, ok := w.children[ck]; ok {
+		return n
 	}
-	return r.Index(subs...)
+	w.sub1[0] = s0
+	n := w.root(gbl).Child(w.sub1...)
+	if len(w.children) < 1024 {
+		w.children[ck] = n
+	}
+	return n
+}
+
+func (w *ydbWorker) indexInt(parent *yottadb.Node, k int) *yottadb.Node {
+	w.sub1[0] = IntSub(k)
+	return parent.Index(w.sub1...)
+}
+
+func (w *ydbWorker) setStr(n *yottadb.Node, val string) {
+	if len(val) == len(w.lastValStr) && unsafe.StringData(val) == unsafe.StringData(w.lastValStr) && w.lastValAny != nil {
+		n.Set(w.lastValAny)
+		return
+	}
+	w.lastValStr = val
+	w.lastValAny = val
+	n.Set(w.lastValAny)
+}
+
+func (w *ydbWorker) node(gbl string, subs ...any) *yottadb.Node {
+	switch len(subs) {
+	case 0:
+		return w.root(gbl)
+	case 1:
+		r := w.root(gbl)
+		w.sub1[0] = subToAny(subs[0])
+		return r.Index(w.sub1...)
+	case 2:
+		c := w.child1(gbl, subs[0])
+		w.sub1[0] = subToAny(subs[1])
+		return c.Index(w.sub1...)
+	default:
+		c := w.child1(gbl, subs[0])
+		for i := 1; i < len(subs); i++ {
+			w.sub1[0] = subToAny(subs[i])
+			c = c.Index(w.sub1...)
+		}
+		return c
+	}
 }
 
 // YDBSession provides an exclusively-owned, zero-lock YottaDB handle
@@ -153,10 +274,7 @@ type YDBSession struct {
 // OpenSession checks connectivity and acquires an exclusive YDBSession.
 // Callers should defer s.Close() when done.
 func OpenSession() *YDBSession {
-	dbMu.RLock()
-	ok := conn != nil
-	dbMu.RUnlock()
-	if !ok {
+	if !dbConnected.Load() {
 		return nil
 	}
 	return &YDBSession{w: acquireWorker()}
@@ -179,6 +297,25 @@ func (s *YDBSession) Root(gbl string) *yottadb.Node {
 	return s.w.root(gbl)
 }
 
+// Child returns a cached immutable 1st-level child *yottadb.Node for ^gbl(sub0).
+func (s *YDBSession) Child(gbl string, sub0 any) *yottadb.Node {
+	gbl = normalizeGlobalName(gbl)
+	if gbl == "" {
+		return nil
+	}
+	return s.w.child1(gbl, sub0)
+}
+
+// IndexInt indexes a single integer subscript on parent with zero heap allocations.
+func (s *YDBSession) IndexInt(parent *yottadb.Node, k int) *yottadb.Node {
+	return s.w.indexInt(parent, k)
+}
+
+// SetStr sets a string value on n while reusing the boxed interface header when val repeats.
+func (s *YDBSession) SetStr(n *yottadb.Node, val string) {
+	s.w.setStr(n, val)
+}
+
 // Get reads ^gbl(subs...) with zero lock acquisition and mutable Index() reuse.
 func (s *YDBSession) Get(gbl string, subs ...any) string {
 	gbl = normalizeGlobalName(gbl)
@@ -194,7 +331,7 @@ func (s *YDBSession) Set(gbl, val string, subs ...any) {
 	if gbl == "" {
 		return
 	}
-	s.w.node(gbl, subs...).Set(val)
+	s.w.setStr(s.w.node(gbl, subs...), val)
 }
 
 // CallM invokes an imported MUMPS routine on this session's dedicated Conn.
@@ -212,9 +349,7 @@ func (s *YDBSession) WrapRetInt(fn string) (func(args ...any) int, error) {
 }
 
 func IsDBConnected() bool {
-	dbMu.RLock()
-	defer dbMu.RUnlock()
-	return conn != nil
+	return dbConnected.Load()
 }
 
 func normalizeGlobalName(gbl string) string {
@@ -357,14 +492,21 @@ func ClearLogs(lvl string) {
 
 // --- DATA Utilities ---
 
-func GetGlobal(gbl string, subs ...any) string {
+func getGlobal2Int(gbl string, sub0 any, k int) string {
 	gbl = normalizeGlobalName(gbl)
 	if gbl == "" {
 		return ""
 	}
-	dbMu.RLock()
-	defer dbMu.RUnlock()
-	if conn == nil {
+	w := acquireWorker()
+	c := w.child1(gbl, sub0)
+	val := w.indexInt(c, k).Get()
+	releaseWorker(w)
+	return val
+}
+
+func getGlobalSlow(gbl string, subs []any) string {
+	gbl = normalizeGlobalName(gbl)
+	if gbl == "" {
 		return ""
 	}
 	w := acquireWorker()
@@ -373,29 +515,58 @@ func GetGlobal(gbl string, subs ...any) string {
 	return val
 }
 
-func SetGlobal(gbl string, val string, subs ...any) {
+func GetGlobal(gbl string, subs ...any) string {
+	if !dbConnected.Load() {
+		return ""
+	}
+	if len(subs) == 2 {
+		if k, ok := subs[1].(int); ok {
+			return getGlobal2Int(gbl, subs[0], k)
+		}
+	}
+	return getGlobalSlow(gbl, subs)
+}
+
+func setGlobal2Int(gbl, val string, sub0 any, k int) {
 	gbl = normalizeGlobalName(gbl)
 	if gbl == "" {
-		return
-	}
-	dbMu.RLock()
-	defer dbMu.RUnlock()
-	if conn == nil {
 		return
 	}
 	w := acquireWorker()
-	w.node(gbl, subs...).Set(val)
+	c := w.child1(gbl, sub0)
+	w.setStr(w.indexInt(c, k), val)
 	releaseWorker(w)
 }
 
-func KillGlobal(gbl string, subs ...any) {
+func setGlobalSlow(gbl, val string, subs []any) {
 	gbl = normalizeGlobalName(gbl)
 	if gbl == "" {
 		return
 	}
-	dbMu.RLock()
-	defer dbMu.RUnlock()
-	if conn == nil {
+	w := acquireWorker()
+	w.setStr(w.node(gbl, subs...), val)
+	releaseWorker(w)
+}
+
+func SetGlobal(gbl string, val string, subs ...any) {
+	if !dbConnected.Load() {
+		return
+	}
+	if len(subs) == 2 {
+		if k, ok := subs[1].(int); ok {
+			setGlobal2Int(gbl, val, subs[0], k)
+			return
+		}
+	}
+	setGlobalSlow(gbl, val, subs)
+}
+
+func KillGlobal(gbl string, subs ...any) {
+	if !dbConnected.Load() {
+		return
+	}
+	gbl = normalizeGlobalName(gbl)
+	if gbl == "" {
 		return
 	}
 	w := acquireWorker()
@@ -404,13 +575,11 @@ func KillGlobal(gbl string, subs ...any) {
 }
 
 func GlobalExists(gbl string, subs ...any) bool {
-	gbl = normalizeGlobalName(gbl)
-	if gbl == "" {
+	if !dbConnected.Load() {
 		return false
 	}
-	dbMu.RLock()
-	defer dbMu.RUnlock()
-	if conn == nil {
+	gbl = normalizeGlobalName(gbl)
+	if gbl == "" {
 		return false
 	}
 	w := acquireWorker()

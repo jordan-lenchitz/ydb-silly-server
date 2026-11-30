@@ -8,7 +8,7 @@ import (
 const (
 	benchKeySpace = 10000
 	benchStride   = 7919
-	benchPayload  = "YDB-GO-GREFS-BENCHMARK-0123456789"
+	benchPayload  = "YDB-GO-GREFS-BENCHMARK-123456789"
 )
 
 func seedGoBenchKeys(b *testing.B, wid int) {
@@ -18,9 +18,9 @@ func seedGoBenchKeys(b *testing.B, wid int) {
 		return
 	}
 	defer s.Close()
-	part := s.Root("ZBENCHGO").Child(wid)
+	part := s.Child("ZBENCHGO", wid)
 	for i := 1; i <= benchKeySpace; i++ {
-		part.Index(i).Set(benchPayload)
+		s.SetStr(s.IndexInt(part, i), benchPayload)
 	}
 }
 
@@ -38,7 +38,7 @@ func BenchmarkGoGREFS_Get(b *testing.B) {
 	k := 1
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = GetGlobal("ZBENCHGO", 1, k)
+		_ = GetGlobal("ZBENCHGO", 1, IntSub(k))
 		k += benchStride
 		if k > benchKeySpace {
 			k -= benchKeySpace
@@ -61,7 +61,7 @@ func BenchmarkGoGREFS_Set(b *testing.B) {
 	k := 1
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		SetGlobal("ZBENCHGO", benchPayload, 2, k)
+		SetGlobal("ZBENCHGO", benchPayload, 2, IntSub(k))
 		k += benchStride
 		if k > benchKeySpace {
 			k -= benchKeySpace
@@ -84,8 +84,9 @@ func BenchmarkGoGREFS_MixRW(b *testing.B) {
 	k := 1
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		SetGlobal("ZBENCHGO", benchPayload, 3, k)
-		_ = GetGlobal("ZBENCHGO", 3, k)
+		sub := IntSub(k)
+		SetGlobal("ZBENCHGO", benchPayload, 3, sub)
+		_ = GetGlobal("ZBENCHGO", 3, sub)
 		k += benchStride
 		if k > benchKeySpace {
 			k -= benchKeySpace
@@ -117,8 +118,9 @@ func BenchmarkGoGREFS_MixRW_Parallel(b *testing.B) {
 		wid := 100 + int((workerSeq.Add(1)-1)%8) + 1
 		k := 1
 		for pb.Next() {
-			SetGlobal("ZBENCHGO", benchPayload, wid, k)
-			_ = GetGlobal("ZBENCHGO", wid, k)
+			sub := IntSub(k)
+			SetGlobal("ZBENCHGO", benchPayload, wid, sub)
+			_ = GetGlobal("ZBENCHGO", wid, sub)
 			k += benchStride
 			if k > benchKeySpace {
 				k -= benchKeySpace
@@ -141,12 +143,12 @@ func BenchmarkGoGREFS_Session_MixRW(b *testing.B) {
 
 	s := OpenSession()
 	defer s.Close()
-	part := s.Root("ZBENCHGO").Child(4)
+	part := s.Child("ZBENCHGO", 4)
 	k := 1
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		n := part.Index(k)
-		n.Set(benchPayload)
+		n := s.IndexInt(part, k)
+		s.SetStr(n, benchPayload)
 		_ = n.Get()
 		k += benchStride
 		if k > benchKeySpace {
@@ -179,11 +181,11 @@ func BenchmarkGoGREFS_Session_MixRW_Parallel(b *testing.B) {
 		s := OpenSession()
 		defer s.Close()
 		wid := 100 + int((workerSeq.Add(1)-1)%8) + 1
-		part := s.Root("ZBENCHGO").Child(wid)
+		part := s.Child("ZBENCHGO", wid)
 		k := 1
 		for pb.Next() {
-			n := part.Index(k)
-			n.Set(benchPayload)
+			n := s.IndexInt(part, k)
+			s.SetStr(n, benchPayload)
 			_ = n.Get()
 			k += benchStride
 			if k > benchKeySpace {
@@ -215,10 +217,11 @@ func BenchmarkGoGREFS_CallIn_Batch1000(b *testing.B) {
 		b.Fatalf("WrapRetInt failed: %v", err)
 	}
 
+	callArgs := []any{pairs, 90, benchKeySpace}
 	var totalGREFs int64
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		totalGREFs += int64(fn(pairs, 90, benchKeySpace))
+		totalGREFs += int64(fn(callArgs...))
 	}
 	b.StopTimer()
 	secs := b.Elapsed().Seconds()
@@ -258,9 +261,10 @@ func BenchmarkGoGREFS_CallIn_Batch1000_Parallel(b *testing.B) {
 			return
 		}
 		wid := 90 + int((workerSeq.Add(1)-1)%8)
+		callArgs := []any{pairs, wid, benchKeySpace}
 		var local int64
 		for pb.Next() {
-			local += int64(fn(pairs, wid, benchKeySpace))
+			local += int64(fn(callArgs...))
 		}
 		totalGREFs.Add(local)
 	})

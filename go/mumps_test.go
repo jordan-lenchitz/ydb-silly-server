@@ -72,11 +72,13 @@ func TestOfflineFallbackResilience(t *testing.T) {
 	dbMu.Lock()
 	savedConn, savedM := conn, m
 	conn, m = nil, nil
+	dbConnected.Store(false)
 	dbMu.Unlock()
 
 	defer func() {
 		dbMu.Lock()
 		conn, m = savedConn, savedM
+		dbConnected.Store(savedConn != nil)
 		dbMu.Unlock()
 	}()
 

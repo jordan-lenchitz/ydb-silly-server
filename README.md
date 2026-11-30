@@ -66,7 +66,7 @@ a convergence of `go` and `MUMPS` for persistent `^globals` with rigid routing
 - `make bench-grefs-durable` runs the durable profile (8 sharded regions, `BG` access, no-before-image journaling)
 - `make bench-grefs-max` runs the max-velocity profile (8 sharded regions, `MM` (memory-mapped) access in `/dev/shm` tmpfs, journaling off, `M` charset)
 - `make bench-grefs-go` runs Go benchmarks (`yottadb/v2` + MUMPS call-ins) and `make bench-grefs-compare` diffs results against baseline
-- optimizations in `mumps/ZBENCH.m` & `go/db.go`: per-worker region sharding (`^ZB1..8`), naked global refs `^(K)`, unrolled loops, `sync.RWMutex`, and pooled `YDBSession` workers
+- optimizations in `mumps/ZBENCH.m` & `go/db.go`: per-worker region sharding (`^ZB1..8`), naked global refs `^(K)`, unrolled loops, `libzbench.so` shared routine caching, lock-free `atomic.Bool` hot path, zero-alloc subscript caching, and pooled `YDBSession` workers
 - peak results in `bench-results/max.json` (4-vCPU Xeon @ 2.20GHz, YottaDB r2.06):
   - `9.57M GREFS/s` — sequential `$GET` reads (`read_get_1sub_seq`, 4 workers)
   - `7.64M GREFS/s` — sequential `$ORDER` scan (`read_order_1sub`, 8 workers)

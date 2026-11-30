@@ -175,6 +175,21 @@ RUN(MODE,WID,KEYS,DURSEC,VLEN,STARTUT) ; Execute timed workload & emit ZSHOW "G"
  . . . F I=1:1:50 S ^(K)=VAL,V=$G(^(K)),K=K+ST S:K>KEYS K=K-KEYS
  . . . TC
  . . S OPS=OPS+2000
+ E  I MODE="mix_rw_1sub_tp" D
+ . ; Single-subscript sharded ^ZB<WID>(K) + micro-batched TP (50 writes + 50 reads per TSTART/TCOMMIT)
+ . N J
+ . D INIT1SUB(WID)
+ . F  Q:$ZUT'<ENDUT  D
+ . . F J=1:1:20 D
+ . . . TS ():serial
+ . . . F I=1:1:10 D
+ . . . . S ^(K)=VAL,V=$G(^(K)),K=K+ST S:K>KEYS K=K-KEYS
+ . . . . S ^(K)=VAL,V=$G(^(K)),K=K+ST S:K>KEYS K=K-KEYS
+ . . . . S ^(K)=VAL,V=$G(^(K)),K=K+ST S:K>KEYS K=K-KEYS
+ . . . . S ^(K)=VAL,V=$G(^(K)),K=K+ST S:K>KEYS K=K-KEYS
+ . . . . S ^(K)=VAL,V=$G(^(K)),K=K+ST S:K>KEYS K=K-KEYS
+ . . . TC
+ . . S OPS=OPS+2000
  E  I MODE="read_get_naked" D
  . ; 100% scattered point reads with naked refs + 4x unroll
  . S V=$G(^ZBENCH(WID,1))

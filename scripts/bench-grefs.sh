@@ -261,8 +261,13 @@ if [ "$FRESH" -eq 1 ]; then
     configure_db
 fi
 
-# Pre-compile ZBENCH.m so first worker does not spend barrier time compiling
-"$ydb_dist/yottadb" -run %XCMD 'ZL "ZBENCH.m"' >/dev/null
+# Pre-compile ZBENCH.m into a shared library .so so worker processes mmap it directly
+"$ydb_dist/mumps" -object="${OBJ_DIR}/ZBENCH.o" "${REPO_ROOT}/mumps/ZBENCH.m" >/dev/null 2>&1 || "$ydb_dist/yottadb" -run %XCMD 'ZL "ZBENCH.m"' >/dev/null
+if [ -f "${OBJ_DIR}/ZBENCH.o" ] && command -v gcc >/dev/null 2>&1; then
+    if gcc -shared -o "${OBJ_DIR}/libzbench.so" "${OBJ_DIR}/ZBENCH.o" 2>/dev/null; then
+        export ydb_routines="${OBJ_DIR}/libzbench.so ${ydb_routines}"
+    fi
+fi
 
 YDB_REL="$("$ydb_dist/yottadb" -run %XCMD 'W $ZYRELEASE')"
 YDB_CHSET_LIVE="$("$ydb_dist/yottadb" -run %XCMD 'W $ZCHSET')"
