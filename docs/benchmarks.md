@@ -5,6 +5,7 @@
 - `make bench-grefs-durable` runs the durable profile (8 sharded regions, BG access, no-before-image journaling, `mutex_slots=4096`)
 - `make bench-grefs-max` runs the max-velocity profile (8 sharded regions, MM access in `/dev/shm` tmpfs, journaling off, M charset)
 - `make bench-grefs-go` runs Go benchmarks (yottadb/v2, direct CGo `ydb_get_st`/`ydb_set_st`, and MUMPS call-ins) and `make bench-grefs-compare` diffs results against baseline
+- `make bench-http` runs HTTP route benchmarks (`go/http_bench_test.go`, in-process Gin handlers and loopback HTTP/1.1 keep-alive)
 
 ## optimizations
 - `mumps/ZBENCH.m` & `scripts/bench-grefs.sh`: per-worker region sharding (`^ZB1..8`), tight GDE geometry (`key_size=32`, `record_size=64`, `allocation=8192`, `extension=0`, 4KB page-aligned blocks), naked global refs `^(K)`, 16x unrolled loops, micro-batched TP (`TS`/`TC`), and `libzbench.so` shared routine caching
@@ -24,4 +25,13 @@
 - 8.60M GREFS/s — sequential `$GET` reads (`read_get_1sub_seq`, 8 workers)
 - 4.79M GREFS/s — sequential 50/50 read+write (`mix_rw_1sub_seq`, 4 workers, 0.00% crit contention)
 - 3.15M GREFS/s — multi-process Go direct CGo batch (`direct_batch_rw_seq`, 8 processes)
+
+## http route benchmarks (`make bench-http`, 4-vCPU Xeon @ 2.20GHz, YottaDB r2.06)
+- 171.0K req/s — `GET /api/health` (`BenchmarkHTTP_Health`, 5.8 µs/op, 18 allocs/op)
+- 143.1K req/s — `GET /api/global/:name` (`BenchmarkHTTP_GlobalGet`, 7.0 µs/op, 21 allocs/op)
+- 99.7K req/s — `GET /api/vm/status` (`BenchmarkHTTP_VMStatus`, 10.0 µs/op, 32 allocs/op)
+- 89.0K req/s — `POST`+`GET /api/global/:name` (`BenchmarkHTTP_GlobalMixRW`, 53 allocs/op)
+- 82.3K req/s — `POST /api/global/:name` (`BenchmarkHTTP_GlobalSet`, 12.2 µs/op, 32 allocs/op)
+- 25.7K req/s — `GET /api/cats` (`BenchmarkHTTP_Cats`, MUMPS `$$C^ZDB()` JSON passthrough)
+- 18.6K req/s — loopback HTTP/1.1 keep-alive `GET /api/global/:name` (`BenchmarkHTTP_TCP_GlobalGet_Parallel`)
 - `; eof`

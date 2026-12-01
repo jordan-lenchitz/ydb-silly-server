@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"math/rand"
 	"net/http"
@@ -10,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -26,11 +26,46 @@ const (
 )
 
 var (
-	folders = []string{"mumps", "go", "js", "md", "logs"}
-	db      *yottadb.DB
-	conn    *yottadb.Conn
-	m       *yottadb.MFunctions
+	folders         = []string{"mumps", "go", "js", "md", "logs"}
+	db              *yottadb.DB
+	conn            *yottadb.Conn
+	m               *yottadb.MFunctions
+	cachedEngineVer atomic.Value
 )
+
+type globalGetResp struct {
+	Global     string   `json:"global"`
+	Subscripts []string `json:"subscripts"`
+	Value      string   `json:"value"`
+	Exists     bool     `json:"exists"`
+}
+
+type globalStatusResp struct {
+	Status string `json:"status"`
+	Global string `json:"global"`
+}
+
+type healthResp struct {
+	Status    string `json:"status"`
+	Connected bool   `json:"connected"`
+	Uptime    string `json:"uptime"`
+}
+
+func getEngineVersion() string {
+	if !IsDBConnected() {
+		return yottadb.WrapperRelease
+	}
+	if v := cachedEngineVer.Load(); v != nil {
+		return v.(string)
+	}
+	if v, err := CallM("Version"); err == nil && v != nil {
+		if s, ok := v.(string); ok && s != "" {
+			cachedEngineVer.Store(s)
+			return s
+		}
+	}
+	return yottadb.WrapperRelease
+}
 
 // Call-In table bridging Go to native MUMPS routines in mumps/*.m
 const mCallTable = `
@@ -143,7 +178,11 @@ func getVMState(id string) *VMState {
 }
 
 func setupRouter() *gin.Engine {
-	r := gin.Default()
+	r := gin.New()
+	if gin.Mode() != gin.ReleaseMode || os.Getenv("YDB_ACCESS_LOG") == "1" {
+		r.Use(gin.Logger())
+	}
+	r.Use(gin.Recovery())
 
 	// CORS Middleware
 	r.Use(func(c *gin.Context) {
@@ -169,15 +208,8 @@ func setupRouter() *gin.Engine {
 			state = &VMState{Status: "OFFLINE", Provisioned: false}
 		}
 
-		engineVer := yottadb.WrapperRelease
-		if v, err := CallM("Version"); err == nil && v != nil {
-			if s, ok := v.(string); ok && s != "" {
-				engineVer = s
-			}
-		}
-
 		state.System = map[string]interface{}{
-			"engine":    engineVer,
+			"engine":    getEngineVersion(),
 			"nativeJob": os.Getpid(),
 			"uptime":    GetUptime(),
 		}
@@ -350,11 +382,11 @@ func setupRouter() *gin.Engine {
 		}
 
 		val, exists := GetGlobalWithExistsStrings(name, subs)
-		c.JSON(http.StatusOK, gin.H{
-			"global":     name,
-			"subscripts": subs,
-			"value":      val,
-			"exists":     exists,
+		c.JSON(http.StatusOK, globalGetResp{
+			Global:     name,
+			Subscripts: subs,
+			Value:      val,
+			Exists:     exists,
 		})
 	})
 
@@ -370,7 +402,7 @@ func setupRouter() *gin.Engine {
 		}
 
 		SetGlobalStrings(name, req.Value, req.Subscripts)
-		c.JSON(http.StatusOK, gin.H{"status": "OK", "global": name})
+		c.JSON(http.StatusOK, globalStatusResp{Status: "OK", Global: name})
 	})
 
 	r.DELETE("/api/global/:name", func(c *gin.Context) {
@@ -381,7 +413,7 @@ func setupRouter() *gin.Engine {
 			subs = strings.Split(subsStr, ",")
 		}
 		KillGlobalStrings(name, subs)
-		c.JSON(http.StatusOK, gin.H{"status": "OK", "global": name})
+		c.JSON(http.StatusOK, globalStatusResp{Status: "OK", Global: name})
 	})
 
 	r.GET("/api/global/:name/tree", func(c *gin.Context) {
@@ -591,12 +623,11 @@ func setupRouter() *gin.Engine {
 				health = s
 			}
 		}
-		raw, _ := json.Marshal(gin.H{
-			"status":    health,
-			"connected": IsDBConnected(),
-			"uptime":    GetUptime(),
+		c.JSON(http.StatusOK, healthResp{
+			Status:    health,
+			Connected: IsDBConnected(),
+			Uptime:    GetUptime(),
 		})
-		c.Data(http.StatusOK, "application/json; charset=utf-8", raw)
 	})
 
 	return r

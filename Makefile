@@ -1,4 +1,4 @@
-.PHONY: install-ydb test test-mumps bench bench-grefs bench-grefs-durable bench-grefs-max bench-grefs-go bench-grefs-compare run mumps-xexe mumps-zsrv docker-build docker-push docker-up docker-down
+.PHONY: install-ydb test test-mumps bench bench-http bench-grefs bench-grefs-durable bench-grefs-max bench-grefs-go bench-grefs-compare run mumps-xexe mumps-zsrv docker-build docker-push docker-up docker-down
 
 PLATFORM ?= linux/$(shell uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
 
@@ -39,6 +39,9 @@ bench-grefs-compare:
 
 bench-grefs-go:
 	@$(YDB_ENV); cd go && go test -run='^$$' -bench='^BenchmarkGoGREFS_' -benchtime=2s -benchmem ./...
+
+bench-http:
+	@$(YDB_ENV); cd go && go test -run='^$$' -bench='^BenchmarkHTTP_' -benchtime=2s -benchmem ./...
 
 run:
 	@$(YDB_ENV); cd go && go run .
