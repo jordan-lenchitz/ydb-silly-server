@@ -344,15 +344,12 @@ func setupRouter() *gin.Engine {
 	r.GET("/api/global/:name", func(c *gin.Context) {
 		name := normalizeGlobalName(c.Param("name"))
 		subsStr := c.Query("subs")
-		var subs []any
+		var subs []string
 		if subsStr != "" {
-			for _, s := range strings.Split(subsStr, ",") {
-				subs = append(subs, s)
-			}
+			subs = strings.Split(subsStr, ",")
 		}
 
-		val := GetGlobal(name, subs...)
-		exists := GlobalExists(name, subs...)
+		val, exists := GetGlobalWithExistsStrings(name, subs)
 		c.JSON(http.StatusOK, gin.H{
 			"global":     name,
 			"subscripts": subs,
@@ -372,25 +369,18 @@ func setupRouter() *gin.Engine {
 			return
 		}
 
-		var subs []any
-		for _, s := range req.Subscripts {
-			subs = append(subs, s)
-		}
-
-		SetGlobal(name, req.Value, subs...)
+		SetGlobalStrings(name, req.Value, req.Subscripts)
 		c.JSON(http.StatusOK, gin.H{"status": "OK", "global": name})
 	})
 
 	r.DELETE("/api/global/:name", func(c *gin.Context) {
 		name := normalizeGlobalName(c.Param("name"))
 		subsStr := c.Query("subs")
-		var subs []any
+		var subs []string
 		if subsStr != "" {
-			for _, s := range strings.Split(subsStr, ",") {
-				subs = append(subs, s)
-			}
+			subs = strings.Split(subsStr, ",")
 		}
-		KillGlobal(name, subs...)
+		KillGlobalStrings(name, subs)
 		c.JSON(http.StatusOK, gin.H{"status": "OK", "global": name})
 	})
 

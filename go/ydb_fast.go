@@ -3,9 +3,98 @@ package main
 /*
 #cgo pkg-config: yottadb
 #include <libyottadb.h>
+#include <libydberrors.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+
+#define YDB_OP_MAX_SUBS 16
+#define YDB_OP_SUB_CAP  256
+#define YDB_OP_VAL_CAP  4096
+
+typedef struct {
+	ydb_buffer_t varname;
+	ydb_buffer_t subs[YDB_OP_MAX_SUBS];
+	ydb_buffer_t val_in;
+	ydb_buffer_t val_out;
+	char name_buf[64];
+	char sub_bufs[YDB_OP_MAX_SUBS][YDB_OP_SUB_CAP];
+	char val_in_buf[YDB_OP_VAL_CAP];
+	char val_out_buf[YDB_OP_VAL_CAP];
+} ydb_op_buf_t;
+
+static ydb_op_buf_t *ydb_op_buf_new(void) {
+	ydb_op_buf_t *b = (ydb_op_buf_t *)calloc(1, sizeof(ydb_op_buf_t));
+	if (!b) {
+		return NULL;
+	}
+	b->varname.buf_addr = b->name_buf;
+	b->varname.len_alloc = (unsigned int)sizeof(b->name_buf);
+	for (int i = 0; i < YDB_OP_MAX_SUBS; i++) {
+		b->subs[i].buf_addr = b->sub_bufs[i];
+		b->subs[i].len_alloc = YDB_OP_SUB_CAP;
+	}
+	b->val_in.buf_addr = b->val_in_buf;
+	b->val_in.len_alloc = YDB_OP_VAL_CAP;
+	b->val_out.buf_addr = b->val_out_buf;
+	b->val_out.len_alloc = YDB_OP_VAL_CAP;
+	return b;
+}
+
+// Returns >=0 (byte length) on YDB_OK, -1 on undefined, -2 on INVSTRLEN (needs larger buffer), -3 on error.
+static int ydb_op_get(ydb_op_buf_t *b, int subs_used) {
+	b->val_out.len_used = 0;
+	int st = ydb_get_st(YDB_NOTTP, NULL, &b->varname, subs_used, b->subs, &b->val_out);
+	if (st == YDB_OK) {
+		return (int)b->val_out.len_used;
+	}
+	if (st == YDB_ERR_GVUNDEF) {
+		return -1;
+	}
+	if (st == YDB_ERR_INVSTRLEN) {
+		return -2;
+	}
+	return -3;
+}
+
+// Combined Get + Exists in a single CGo crossing: sets *exists=1 if node has value or descendants.
+static int ydb_op_get_exists(ydb_op_buf_t *b, int subs_used, int *exists) {
+	b->val_out.len_used = 0;
+	int st = ydb_get_st(YDB_NOTTP, NULL, &b->varname, subs_used, b->subs, &b->val_out);
+	if (st == YDB_OK) {
+		*exists = 1;
+		return (int)b->val_out.len_used;
+	}
+	if (st == YDB_ERR_GVUNDEF) {
+		unsigned int data = 0;
+		int dst = ydb_data_st(YDB_NOTTP, NULL, &b->varname, subs_used, b->subs, &data);
+		*exists = (dst == YDB_OK && data != YDB_DATA_UNDEF) ? 1 : 0;
+		return -1;
+	}
+	if (st == YDB_ERR_INVSTRLEN) {
+		*exists = 1;
+		return -2;
+	}
+	*exists = 0;
+	return -3;
+}
+
+static int ydb_op_set(ydb_op_buf_t *b, int subs_used) {
+	return ydb_set_st(YDB_NOTTP, NULL, &b->varname, subs_used, b->subs, &b->val_in);
+}
+
+static int ydb_op_del_tree(ydb_op_buf_t *b, int subs_used) {
+	return ydb_delete_st(YDB_NOTTP, NULL, &b->varname, subs_used, b->subs, YDB_DEL_TREE);
+}
+
+static int ydb_op_exists(ydb_op_buf_t *b, int subs_used) {
+	unsigned int data = 0;
+	int st = ydb_data_st(YDB_NOTTP, NULL, &b->varname, subs_used, b->subs, &data);
+	if (st != YDB_OK) {
+		return -1;
+	}
+	return data != YDB_DATA_UNDEF ? 1 : 0;
+}
 
 typedef struct {
 	ydb_buffer_t varname;
@@ -180,7 +269,264 @@ static int ydb_fast_batch_set(ydb_fast_ctx_t *ctx, int count, int start_k, int s
 }
 */
 import "C"
-import "unsafe"
+import (
+	"fmt"
+	"strconv"
+	"sync/atomic"
+	"unsafe"
+)
+
+const (
+	ydbOpMaxSubs = 16
+	ydbOpSubCap  = 256
+	ydbOpValCap  = 4096
+)
+
+type directOpBuf struct {
+	c          *C.ydb_op_buf_t
+	nameSlice  []byte
+	subSlices  [ydbOpMaxSubs][]byte
+	valInSlice []byte
+	valOut     []byte
+	lastGbl    string
+}
+
+var (
+	fastOpBuf atomic.Pointer[directOpBuf]
+	opBufChan = make(chan *directOpBuf, 64)
+)
+
+func newDirectOpBuf() *directOpBuf {
+	c := C.ydb_op_buf_new()
+	if c == nil {
+		return nil
+	}
+	b := &directOpBuf{
+		c:          c,
+		nameSlice:  unsafe.Slice((*byte)(unsafe.Pointer(&c.name_buf[0])), 64),
+		valInSlice: unsafe.Slice((*byte)(unsafe.Pointer(&c.val_in_buf[0])), ydbOpValCap),
+		valOut:     unsafe.Slice((*byte)(unsafe.Pointer(&c.val_out_buf[0])), ydbOpValCap),
+	}
+	for i := 0; i < ydbOpMaxSubs; i++ {
+		b.subSlices[i] = unsafe.Slice((*byte)(unsafe.Pointer(&c.sub_bufs[i][0])), ydbOpSubCap)
+	}
+	return b
+}
+
+func acquireOpBuf() *directOpBuf {
+	if b := fastOpBuf.Swap(nil); b != nil {
+		return b
+	}
+	select {
+	case b := <-opBufChan:
+		return b
+	default:
+		return newDirectOpBuf()
+	}
+}
+
+func releaseOpBuf(b *directOpBuf) {
+	if b == nil {
+		return
+	}
+	if fastOpBuf.CompareAndSwap(nil, b) {
+		return
+	}
+	select {
+	case opBufChan <- b:
+	default:
+	}
+}
+
+func (b *directOpBuf) setName(gbl string) bool {
+	if len(gbl)+1 > 64 {
+		return false
+	}
+	if gbl == b.lastGbl {
+		return true
+	}
+	b.nameSlice[0] = '^'
+	copy(b.nameSlice[1:], gbl)
+	b.c.varname.len_used = C.uint(len(gbl) + 1)
+	b.lastGbl = gbl
+	return true
+}
+
+func (b *directOpBuf) fillSubsAny(subs []any) bool {
+	if len(subs) > ydbOpMaxSubs {
+		return false
+	}
+	for i, v := range subs {
+		var s string
+		switch x := v.(type) {
+		case string:
+			s = x
+		case int:
+			if x >= 0 && x < cachedIntLimit {
+				s = cachedIntStr[x]
+			} else {
+				var tmp [24]byte
+				buf := strconv.AppendInt(tmp[:0], int64(x), 10)
+				if len(buf) > ydbOpSubCap {
+					return false
+				}
+				copy(b.subSlices[i], buf)
+				b.c.subs[i].len_used = C.uint(len(buf))
+				continue
+			}
+		default:
+			s = fmt.Sprint(v)
+		}
+		if len(s) > ydbOpSubCap {
+			return false
+		}
+		copy(b.subSlices[i], s)
+		b.c.subs[i].len_used = C.uint(len(s))
+	}
+	return true
+}
+
+func (b *directOpBuf) fillSubsStrings(subs []string) bool {
+	if len(subs) > ydbOpMaxSubs {
+		return false
+	}
+	for i, s := range subs {
+		if len(s) > ydbOpSubCap {
+			return false
+		}
+		copy(b.subSlices[i], s)
+		b.c.subs[i].len_used = C.uint(len(s))
+	}
+	return true
+}
+
+func directGetGlobal(gbl string, subs []any) (string, bool) {
+	b := acquireOpBuf()
+	if b == nil {
+		return "", false
+	}
+	if !b.setName(gbl) || !b.fillSubsAny(subs) {
+		releaseOpBuf(b)
+		return "", false
+	}
+	n := int(C.ydb_op_get(b.c, C.int(len(subs))))
+	if n >= 0 {
+		val := string(b.valOut[:n])
+		releaseOpBuf(b)
+		return val, true
+	}
+	releaseOpBuf(b)
+	if n == -1 {
+		return "", true // GVUNDEF
+	}
+	return "", false // INVSTRLEN or error: fall back to yottadb/v2
+}
+
+func directGetGlobalWithExistsStrings(gbl string, subs []string) (string, bool, bool) {
+	b := acquireOpBuf()
+	if b == nil {
+		return "", false, false
+	}
+	if !b.setName(gbl) || !b.fillSubsStrings(subs) {
+		releaseOpBuf(b)
+		return "", false, false
+	}
+	var ex C.int
+	n := int(C.ydb_op_get_exists(b.c, C.int(len(subs)), &ex))
+	if n >= 0 {
+		val := string(b.valOut[:n])
+		releaseOpBuf(b)
+		return val, ex != 0, true
+	}
+	releaseOpBuf(b)
+	if n == -1 {
+		return "", ex != 0, true
+	}
+	return "", false, false
+}
+
+func directSetGlobal(gbl, val string, subs []any) bool {
+	if len(val) > ydbOpValCap {
+		return false
+	}
+	b := acquireOpBuf()
+	if b == nil {
+		return false
+	}
+	if !b.setName(gbl) || !b.fillSubsAny(subs) {
+		releaseOpBuf(b)
+		return false
+	}
+	copy(b.valInSlice, val)
+	b.c.val_in.len_used = C.uint(len(val))
+	st := C.ydb_op_set(b.c, C.int(len(subs)))
+	releaseOpBuf(b)
+	return st == C.YDB_OK
+}
+
+func directSetGlobalStrings(gbl, val string, subs []string) bool {
+	if len(val) > ydbOpValCap {
+		return false
+	}
+	b := acquireOpBuf()
+	if b == nil {
+		return false
+	}
+	if !b.setName(gbl) || !b.fillSubsStrings(subs) {
+		releaseOpBuf(b)
+		return false
+	}
+	copy(b.valInSlice, val)
+	b.c.val_in.len_used = C.uint(len(val))
+	st := C.ydb_op_set(b.c, C.int(len(subs)))
+	releaseOpBuf(b)
+	return st == C.YDB_OK
+}
+
+func directKillGlobal(gbl string, subs []any) bool {
+	b := acquireOpBuf()
+	if b == nil {
+		return false
+	}
+	if !b.setName(gbl) || !b.fillSubsAny(subs) {
+		releaseOpBuf(b)
+		return false
+	}
+	st := C.ydb_op_del_tree(b.c, C.int(len(subs)))
+	releaseOpBuf(b)
+	return st == C.YDB_OK
+}
+
+func directKillGlobalStrings(gbl string, subs []string) bool {
+	b := acquireOpBuf()
+	if b == nil {
+		return false
+	}
+	if !b.setName(gbl) || !b.fillSubsStrings(subs) {
+		releaseOpBuf(b)
+		return false
+	}
+	st := C.ydb_op_del_tree(b.c, C.int(len(subs)))
+	releaseOpBuf(b)
+	return st == C.YDB_OK
+}
+
+func directGlobalExists(gbl string, subs []any) (bool, bool) {
+	b := acquireOpBuf()
+	if b == nil {
+		return false, false
+	}
+	if !b.setName(gbl) || !b.fillSubsAny(subs) {
+		releaseOpBuf(b)
+		return false, false
+	}
+	r := int(C.ydb_op_exists(b.c, C.int(len(subs))))
+	releaseOpBuf(b)
+	if r < 0 {
+		return false, false
+	}
+	return r != 0, true
+}
 
 // FastCursor wraps a C-allocated set of reusable ydb_buffer_t descriptors for
 // zero-allocation direct CGo ydb_get_st / ydb_set_st calls and C-loop batching.

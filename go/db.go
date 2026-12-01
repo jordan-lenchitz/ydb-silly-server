@@ -492,18 +492,6 @@ func ClearLogs(lvl string) {
 
 // --- DATA Utilities ---
 
-func getGlobal2Int(gbl string, sub0 any, k int) string {
-	gbl = normalizeGlobalName(gbl)
-	if gbl == "" {
-		return ""
-	}
-	w := acquireWorker()
-	c := w.child1(gbl, sub0)
-	val := w.indexInt(c, k).Get()
-	releaseWorker(w)
-	return val
-}
-
 func getGlobalSlow(gbl string, subs []any) string {
 	gbl = normalizeGlobalName(gbl)
 	if gbl == "" {
@@ -519,23 +507,32 @@ func GetGlobal(gbl string, subs ...any) string {
 	if !dbConnected.Load() {
 		return ""
 	}
-	if len(subs) == 2 {
-		if k, ok := subs[1].(int); ok {
-			return getGlobal2Int(gbl, subs[0], k)
-		}
+	gbl = normalizeGlobalName(gbl)
+	if gbl == "" {
+		return ""
+	}
+	if val, ok := directGetGlobal(gbl, subs); ok {
+		return val
 	}
 	return getGlobalSlow(gbl, subs)
 }
 
-func setGlobal2Int(gbl, val string, sub0 any, k int) {
+func GetGlobalWithExistsStrings(gbl string, subs []string) (string, bool) {
+	if !dbConnected.Load() {
+		return "", false
+	}
 	gbl = normalizeGlobalName(gbl)
 	if gbl == "" {
-		return
+		return "", false
 	}
-	w := acquireWorker()
-	c := w.child1(gbl, sub0)
-	w.setStr(w.indexInt(c, k), val)
-	releaseWorker(w)
+	if val, exists, ok := directGetGlobalWithExistsStrings(gbl, subs); ok {
+		return val, exists
+	}
+	anySubs := make([]any, len(subs))
+	for i, s := range subs {
+		anySubs[i] = s
+	}
+	return getGlobalSlow(gbl, anySubs), GlobalExists(gbl, anySubs...)
 }
 
 func setGlobalSlow(gbl, val string, subs []any) {
@@ -552,13 +549,32 @@ func SetGlobal(gbl string, val string, subs ...any) {
 	if !dbConnected.Load() {
 		return
 	}
-	if len(subs) == 2 {
-		if k, ok := subs[1].(int); ok {
-			setGlobal2Int(gbl, val, subs[0], k)
-			return
-		}
+	gbl = normalizeGlobalName(gbl)
+	if gbl == "" {
+		return
+	}
+	if directSetGlobal(gbl, val, subs) {
+		return
 	}
 	setGlobalSlow(gbl, val, subs)
+}
+
+func SetGlobalStrings(gbl, val string, subs []string) {
+	if !dbConnected.Load() {
+		return
+	}
+	gbl = normalizeGlobalName(gbl)
+	if gbl == "" {
+		return
+	}
+	if directSetGlobalStrings(gbl, val, subs) {
+		return
+	}
+	anySubs := make([]any, len(subs))
+	for i, s := range subs {
+		anySubs[i] = s
+	}
+	setGlobalSlow(gbl, val, anySubs)
 }
 
 func KillGlobal(gbl string, subs ...any) {
@@ -569,8 +585,31 @@ func KillGlobal(gbl string, subs ...any) {
 	if gbl == "" {
 		return
 	}
+	if directKillGlobal(gbl, subs) {
+		return
+	}
 	w := acquireWorker()
 	w.node(gbl, subs...).Kill()
+	releaseWorker(w)
+}
+
+func KillGlobalStrings(gbl string, subs []string) {
+	if !dbConnected.Load() {
+		return
+	}
+	gbl = normalizeGlobalName(gbl)
+	if gbl == "" {
+		return
+	}
+	if directKillGlobalStrings(gbl, subs) {
+		return
+	}
+	anySubs := make([]any, len(subs))
+	for i, s := range subs {
+		anySubs[i] = s
+	}
+	w := acquireWorker()
+	w.node(gbl, anySubs...).Kill()
 	releaseWorker(w)
 }
 
@@ -581,6 +620,9 @@ func GlobalExists(gbl string, subs ...any) bool {
 	gbl = normalizeGlobalName(gbl)
 	if gbl == "" {
 		return false
+	}
+	if exists, ok := directGlobalExists(gbl, subs); ok {
+		return exists
 	}
 	w := acquireWorker()
 	exists := !w.node(gbl, subs...).HasNone()
