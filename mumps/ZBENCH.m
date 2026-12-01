@@ -40,14 +40,22 @@ SEED(WID,KEYS,VLEN) ; Pre-populate ^ZBENCH(WID,1..KEYS) and single-subscript ^ZB
  ;
 SEED1S(WID,KEYS,VAL) ; Seed single-subscript sharded global ^ZB<WID>(1..KEYS)
  N I
- I WID=1 K ^ZB1 F I=1:1:KEYS S ^ZB1(I)=VAL Q
- I WID=2 K ^ZB2 F I=1:1:KEYS S ^ZB2(I)=VAL Q
- I WID=3 K ^ZB3 F I=1:1:KEYS S ^ZB3(I)=VAL Q
- I WID=4 K ^ZB4 F I=1:1:KEYS S ^ZB4(I)=VAL Q
- I WID=5 K ^ZB5 F I=1:1:KEYS S ^ZB5(I)=VAL Q
- I WID=6 K ^ZB6 F I=1:1:KEYS S ^ZB6(I)=VAL Q
- I WID=7 K ^ZB7 F I=1:1:KEYS S ^ZB7(I)=VAL Q
- I WID=8 K ^ZB8 F I=1:1:KEYS S ^ZB8(I)=VAL Q
+ I WID=1 D  Q
+ . K ^ZB1 F I=1:1:KEYS S ^ZB1(I)=VAL
+ I WID=2 D  Q
+ . K ^ZB2 F I=1:1:KEYS S ^ZB2(I)=VAL
+ I WID=3 D  Q
+ . K ^ZB3 F I=1:1:KEYS S ^ZB3(I)=VAL
+ I WID=4 D  Q
+ . K ^ZB4 F I=1:1:KEYS S ^ZB4(I)=VAL
+ I WID=5 D  Q
+ . K ^ZB5 F I=1:1:KEYS S ^ZB5(I)=VAL
+ I WID=6 D  Q
+ . K ^ZB6 F I=1:1:KEYS S ^ZB6(I)=VAL
+ I WID=7 D  Q
+ . K ^ZB7 F I=1:1:KEYS S ^ZB7(I)=VAL
+ I WID=8 D  Q
+ . K ^ZB8 F I=1:1:KEYS S ^ZB8(I)=VAL
  Q
  ;
 GSTAT(ARR) ; Snapshot YottaDB kernel global stats from ZSHOW "G" (GLD:*,REG:*)
@@ -211,19 +219,23 @@ RUN(MODE,WID,KEYS,DURSEC,VLEN,STARTUT) ; Execute timed workload & emit ZSHOW "G"
  . . . S V=$G(^(K)),K=K+ST S:K>KEYS K=K-KEYS
  . . S OPS=OPS+2000
  E  I MODE="read_order_1sub" D
- . ; 100% sequential $O on single-subscript sharded ^ZB<WID>(K) with zero inner-loop accounting
- . F  Q:$ZUT'<ENDUT  D
- . . D INIT1SUB(WID)
- . . S K="" F  S K=$O(^(K)) Q:K=""
- . . S OPS=OPS+KEYS
- E  I MODE="read_get_1sub_seq" D
- . ; 100% sequential point reads on single-subscript sharded ^ZB<WID>(K) + naked refs + 8x unroll
+ . ; 100% sequential $O on single-subscript sharded ^ZB<WID>(K) with 16x unrolling
+ . N Q16
+ . S Q16=KEYS\16
  . D INIT1SUB(WID)
  . F  Q:$ZUT'<ENDUT  D
- . . F I=1:1:250 D
- . . . S V=$G(^(K)),K=K+1,V=$G(^(K)),K=K+1,V=$G(^(K)),K=K+1,V=$G(^(K)),K=K+1
- . . . S V=$G(^(K)),K=K+1,V=$G(^(K)),K=K+1,V=$G(^(K)),K=K+1,V=$G(^(K)),K=K+1 S:K+8>KEYS K=1
- . . S OPS=OPS+2000
+ . . S K=""
+ . . F I=1:1:Q16 S K=$O(^(K)),K=$O(^(K)),K=$O(^(K)),K=$O(^(K)),K=$O(^(K)),K=$O(^(K)),K=$O(^(K)),K=$O(^(K)),K=$O(^(K)),K=$O(^(K)),K=$O(^(K)),K=$O(^(K)),K=$O(^(K)),K=$O(^(K)),K=$O(^(K)),K=$O(^(K))
+ . . F  S K=$O(^(K)) Q:K=""
+ . . S OPS=OPS+KEYS
+ E  I MODE="read_get_1sub_seq" D
+ . ; 100% sequential direct point reads on single-subscript sharded ^ZB<WID>(K) + 16x unroll
+ . N LIM,SWEEP
+ . S LIM=KEYS-15,SWEEP=(KEYS\16)*16
+ . D INIT1SUB(WID)
+ . F  Q:$ZUT'<ENDUT  D
+ . . F K=1:16:LIM S V=^(K),V=^(K+1),V=^(K+2),V=^(K+3),V=^(K+4),V=^(K+5),V=^(K+6),V=^(K+7),V=^(K+8),V=^(K+9),V=^(K+10),V=^(K+11),V=^(K+12),V=^(K+13),V=^(K+14),V=^(K+15)
+ . . S OPS=OPS+SWEEP
  E  I MODE="mix_80r20w_1sub" D
  . ; 80% Read / 20% Write on single-subscript sharded ^ZB<WID>(K) with naked refs
  . N K2,K3,K4
@@ -313,15 +325,15 @@ RUN1SUB(WID,KEYS,ST,VAL,ENDUT,OPS) ; Zero-indirection single-subscript sharded s
  . . S ^(K)=VAL,V=$G(^(K)),K=K+ST S:K>KEYS K=K-KEYS
  Q
  ;
-RUN1SUBSEQ(WID,KEYS,VAL,ENDUT,OPS) ; Zero-indirection single-subscript sharded sequential 50/50 R+W
+RUN1SUBSEQ(WID,KEYS,VAL,ENDUT,OPS) ; Zero-indirection single-subscript sharded sequential 50/50 R+W (16x unrolled direct refs)
  N I,K,V S K=1
  D INIT1SUB(WID)
- F  Q:$ZUT'<ENDUT  D  S OPS=OPS+2000
+ F  Q:$ZUT'<ENDUT  D  S OPS=OPS+4000
  . F I=1:1:125 D
- . . S ^(K)=VAL,V=$G(^(K)),K=K+1,^(K)=VAL,V=$G(^(K)),K=K+1
- . . S ^(K)=VAL,V=$G(^(K)),K=K+1,^(K)=VAL,V=$G(^(K)),K=K+1
- . . S ^(K)=VAL,V=$G(^(K)),K=K+1,^(K)=VAL,V=$G(^(K)),K=K+1
- . . S ^(K)=VAL,V=$G(^(K)),K=K+1,^(K)=VAL,V=$G(^(K)),K=K+1 S:K+8>KEYS K=1
+ . . S ^(K)=VAL,V=^(K),K=K+1,^(K)=VAL,V=^(K),K=K+1,^(K)=VAL,V=^(K),K=K+1,^(K)=VAL,V=^(K),K=K+1
+ . . S ^(K)=VAL,V=^(K),K=K+1,^(K)=VAL,V=^(K),K=K+1,^(K)=VAL,V=^(K),K=K+1,^(K)=VAL,V=^(K),K=K+1
+ . . S ^(K)=VAL,V=^(K),K=K+1,^(K)=VAL,V=^(K),K=K+1,^(K)=VAL,V=^(K),K=K+1,^(K)=VAL,V=^(K),K=K+1
+ . . S ^(K)=VAL,V=^(K),K=K+1,^(K)=VAL,V=^(K),K=K+1,^(K)=VAL,V=^(K),K=K+1,^(K)=VAL,V=^(K),K=K+1 S:K+16>KEYS K=1
  Q
  ;
 BATCHRW(N,WID,KEYS) ; Callable from Go Call-In: executes N*2 GREFs (N sets + N gets) and returns actual GREFs
@@ -338,16 +350,21 @@ BATCHRW(N,WID,KEYS) ; Callable from Go Call-In: executes N*2 GREFs (N sets + N g
  D GSTAT(.A)
  Q ($G(A("SET"))-$G(B("SET")))+($G(A("GET"))-$G(B("GET")))
  ;
-BATCHRWFAST(N,WID,KEYS) ; Optimized Call-In batch using naked refs + 4x unrolling (returns verified GREFs)
- N I,K,ST,V,VAL,B,A,Q4,REM
+BATCHRWFAST(N,WID,KEYS) ; Optimized Call-In batch using 1-subscript ^ZB1..^ZB8 naked refs + 8x unrolling (returns verified GREFs)
+ N I,K,ST,V,VAL,B,A,Q8,REM,SHARD
  S N=+$G(N) I N'>0 S N=1000
  S WID=+$G(WID) I WID'>0 S WID=1
  S KEYS=+$G(KEYS) I KEYS'>0 S KEYS=10000
  S ST=$$STRIDE(KEYS),K=1,VAL="YDB-GO-CALLIN-BATCH-32BYTE-VAL!!"
- S Q4=N\4,REM=N#4
- S V=$G(^ZBENCH(WID,1))
+ S Q8=N\8,REM=N#8
+ S SHARD=((WID-1)#8)+1
+ D INIT1SUB(SHARD)
  D GSTAT(.B)
- F I=1:1:Q4 D
+ F I=1:1:Q8 D
+ . S ^(K)=VAL,V=$G(^(K)),K=K+ST S:K>KEYS K=K-KEYS
+ . S ^(K)=VAL,V=$G(^(K)),K=K+ST S:K>KEYS K=K-KEYS
+ . S ^(K)=VAL,V=$G(^(K)),K=K+ST S:K>KEYS K=K-KEYS
+ . S ^(K)=VAL,V=$G(^(K)),K=K+ST S:K>KEYS K=K-KEYS
  . S ^(K)=VAL,V=$G(^(K)),K=K+ST S:K>KEYS K=K-KEYS
  . S ^(K)=VAL,V=$G(^(K)),K=K+ST S:K>KEYS K=K-KEYS
  . S ^(K)=VAL,V=$G(^(K)),K=K+ST S:K>KEYS K=K-KEYS

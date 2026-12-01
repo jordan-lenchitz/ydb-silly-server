@@ -27,10 +27,10 @@ bench-grefs:
 	@./scripts/bench-grefs.sh --fresh --profile baseline --out bench-results/baseline.json
 
 bench-grefs-durable:
-	@./scripts/bench-grefs.sh --fresh --profile durable --modes mix_rw,mix_rw_1sub,mix_rw_1sub_seq,mix_80r20w,mix_80r20w_1sub,read_get,read_get_1sub,read_get_1sub_seq,read_order,read_order_1sub,write_set,write_set_1sub,write_incr --out bench-results/durable.json
+	@./scripts/bench-grefs.sh --fresh --profile durable --pin --modes mix_rw,mix_rw_1sub,mix_rw_1sub_seq,mix_rw_1sub_tp,mix_80r20w,mix_80r20w_1sub,read_get,read_get_1sub,read_get_1sub_seq,read_order,read_order_1sub,write_set,write_set_1sub,write_incr --out bench-results/durable.json
 
 bench-grefs-max:
-	@./scripts/bench-grefs.sh --fresh --profile max --modes mix_rw,mix_rw_1sub,mix_rw_1sub_seq,mix_80r20w,mix_80r20w_1sub,read_get,read_get_1sub,read_get_1sub_seq,read_order,read_order_1sub,write_set,write_set_1sub,write_incr --out bench-results/max.json
+	@./scripts/bench-grefs.sh --fresh --profile max --pin --modes mix_rw,mix_rw_1sub,mix_rw_1sub_seq,mix_rw_1sub_tp,mix_80r20w,mix_80r20w_1sub,read_get,read_get_1sub,read_get_1sub_seq,read_order,read_order_1sub,write_set,write_set_1sub,write_incr --out bench-results/max.json
 
 bench-grefs-compare:
 	@python3 ./scripts/compare-grefs.py bench-results/baseline.json bench-results/durable.json "Durable (8-Region BG + NOBI)"

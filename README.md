@@ -61,16 +61,25 @@ a convergence of `go` and `MUMPS` for persistent `^globals` with rigid routing
 - `make test` and `make test-mumps`
 
 ## grefs/s benchmarking & maxxing
-- `^ZBENCH` measures kernel-verified `GREFS/s` (global references per second = reads + writes summed via `ZSHOW "G"`)
-- `make bench-grefs` runs the baseline (1 database region, `BG` (buffered global) access, before-image journaling, `UTF-8`)
-- `make bench-grefs-durable` runs the durable profile (8 sharded regions, `BG` access, no-before-image journaling)
-- `make bench-grefs-max` runs the max-velocity profile (8 sharded regions, `MM` (memory-mapped) access in `/dev/shm` tmpfs, journaling off, `M` charset)
-- `make bench-grefs-go` runs Go benchmarks (`yottadb/v2` + MUMPS call-ins) and `make bench-grefs-compare` diffs results against baseline
-- optimizations in `mumps/ZBENCH.m` & `go/db.go`: per-worker region sharding (`^ZB1..8`), naked global refs `^(K)`, unrolled loops, `libzbench.so` shared routine caching, lock-free `atomic.Bool` hot path, zero-alloc subscript caching, and pooled `YDBSession` workers
+- `^ZBENCH` measures kernel-verified GREFS/s (global references per second = reads + writes summed via `ZSHOW "G"`)
+- `make bench-grefs` runs the baseline (1 database region, BG access, before-image journaling, UTF-8)
+- `make bench-grefs-durable` runs the durable profile (8 sharded regions, BG access, no-before-image journaling, `mutex_slots=4096`)
+- `make bench-grefs-max` runs the max-velocity profile (8 sharded regions, MM access in `/dev/shm` tmpfs, journaling off, M charset)
+- `make bench-grefs-go` runs Go benchmarks (yottadb/v2, direct CGo `ydb_get_st`/`ydb_set_st`, and MUMPS call-ins) and `make bench-grefs-compare` diffs results against baseline
+- optimizations across `mumps/ZBENCH.m`, `go/db.go`, `go/ydb_fast.go`, and `scripts/bench-grefs.sh`:
+  - per-worker region sharding (`^ZB1..8`), tight GDE geometry (`key_size=32`, `record_size=64`, `allocation=8192`, `extension=0`), naked global refs `^(K)`, 8x unrolled loops, micro-batched TP (`TS`/`TC`), and `libzbench.so` shared routine caching
+  - lock-free `atomic.Bool` hot path, persistent worker pooling, pre-resolved leaf `Node` tables, zero-alloc direct CGo `FastCursor` (`0 B/op, 0 allocs/op`), and multi-process Go workers pinned to `REG1..8` to bypass `libyottadb.so`'s intra-process lock
 - peak results in `bench-results/max.json` (4-vCPU Xeon @ 2.20GHz, YottaDB r2.06):
-  - `9.57M GREFS/s` — sequential `$GET` reads (`read_get_1sub_seq`, 4 workers)
-  - `7.64M GREFS/s` — sequential `$ORDER` scan (`read_order_1sub`, 8 workers)
-  - `7.62M GREFS/s` — sequential 50/50 read+write (`mix_rw_1sub_seq`, 8 workers)
-  - `4.48M GREFS/s` — scattered 50/50 read+write (`mix_rw_1sub`, 4 workers, `0.00%` lock contention)
-  - `1.15M GREFS/s` — Go parallel call-in batch (`BenchmarkGoGREFS_CallIn_Batch1000_Parallel`)
+  - 10.52M GREFS/s — sequential direct reads (`read_get_1sub_seq`, 8 workers)
+  - 7.85M GREFS/s — sequential `$ORDER` scan (`read_order_1sub`, 8 workers)
+  - 7.68M GREFS/s — sequential 50/50 read+write (`mix_rw_1sub_seq`, 4 workers)
+  - 4.25M GREFS/s — multi-process Go direct CGo batch (`direct_batch_rw_seq`, 4 procs)
+  - 4.24M GREFS/s — TP-batched scattered 50/50 read+write (`mix_rw_1sub_tp`, 4 workers, 0.00% crit contention)
+  - 3.16M GREFS/s — multi-process Go 1-sub call-in batch (`callin_batch_rw`, 4 procs)
+  - 2.04M GREFS/s — single-process Go direct CGo batch (`BenchmarkGoGREFS_DirectCGo_Batch1000_Seq`, 0 allocs/op)
+  - 1.31M GREFS/s — single-process Go parallel call-in batch (`BenchmarkGoGREFS_CallIn_Batch1000_Parallel`)
+- peak durable results in `bench-results/durable.json` (8-region BG + NOBI journaling, UTF-8):
+  - 8.60M GREFS/s — sequential `$GET` reads (`read_get_1sub_seq`, 8 workers)
+  - 4.79M GREFS/s — sequential 50/50 read+write (`mix_rw_1sub_seq`, 4 workers, 0.00% crit contention)
+  - 3.15M GREFS/s — multi-process Go direct CGo batch (`direct_batch_rw_seq`, 8 procs)
 - `; eof`
