@@ -28,9 +28,9 @@ RUN mkdir -p /tmp/tmp && cd /tmp/tmp \
 
 ARG TARGETARCH
 
-# Install Go 1.26.3
+# Install Go 1.27.5
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
-    && wget -q "https://go.dev/dl/go1.26.3.linux-${ARCH}.tar.gz" -O /tmp/go.tar.gz \
+    && wget -q "https://go.dev/dl/go1.27.5.linux-${ARCH}.tar.gz" -O /tmp/go.tar.gz \
     && tar -C /usr/local -xzf /tmp/go.tar.gz \
     && rm -f /tmp/go.tar.gz
 
